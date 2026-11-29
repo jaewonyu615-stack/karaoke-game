@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 노래방</title>
+<style>
+:root{color-scheme:dark;--bg:#111329;--panel:#202442;--pink:#ff5ca8;--muted:#b8bfdc}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#111329,#29204a);font-family:system-ui,-apple-system,sans-serif;color:#fff;min-height:100vh}
+main{max-width:760px;margin:auto;padding:22px 16px 48px}.top{text-align:center;margin:8px 0 22px}.top h1{font-size:30px;margin:0}.top p{color:var(--muted);margin:7px 0}
+.card{background:#202442;border:1px solid #3a4168;border-radius:20px;padding:18px;margin:14px 0;box-shadow:0 12px 30px #0003}
+label{display:block;color:var(--muted);font-size:14px;margin-bottom:8px}select{width:100%;padding:13px;border-radius:12px;background:#131831;color:white;border:1px solid #596087;font-size:16px}
+.songtitle{text-align:center}.songtitle h2{font-size:26px;margin:4px}.songtitle small{color:var(--muted)}
+.lyric{min-height:112px;display:flex;align-items:center;justify-content:center;text-align:center;font-size:24px;font-weight:800;line-height:1.5;padding:16px;color:#ffe0ef}
+.lyric.active{color:#fff;text-shadow:0 0 18px #ff5ca8}.progress{height:9px;background:#10152d;border-radius:20px;overflow:hidden}.bar{height:100%;width:0;background:linear-gradient(90deg,#ff5ca8,#a78bfa);transition:width .15s}
+button{border:0;border-radius:999px;padding:14px 20px;font-size:16px;font-weight:800;cursor:pointer;color:#fff;background:var(--pink);width:100%;margin-top:10px}
+button.secondary{background:#41496e}button:disabled{opacity:.5;cursor:not-allowed}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}.stat{background:#151a35;border-radius:14px;padding:14px;text-align:center}.stat strong{display:block;font-size:28px;color:#ffd2e7}.stat span{font-size:13px;color:var(--muted)}
+.note{color:var(--muted);font-size:13px;line-height:1.6}.status{text-align:center;color:#ffd2e7;min-height:25px;margin-top:12px}.score{text-align:center;font-size:44px;font-weight:900;color:#ffe08a}
+@media(max-width:480px){.lyric{font-size:20px}.top h1{font-size:26px}}
+</style>
+</head>
+<body>
+<main>
+ <header class="top"><h1>🎤 AI 노래방</h1><p>노래를 부르면 음정과 박자를 분석해 점수를 매겨요!</p></header>
+ <section class="card">
+  <label for="song">노래 선택</label>
+  <select id="song"><option value="star">반짝반짝 작은 별 · 연습곡</option></select>
+  <div class="songtitle"><h2 id="title">반짝반짝 작은 별</h2><small>한국어 연습곡 · 기준 멜로디 내장</small></div>
+ </section>
+ <section class="card">
+  <div class="lyric" id="lyric">마이크를 누르고 노래를 시작해 보세요!</div>
+  <div class="progress"><div class="bar" id="bar"></div></div>
+  <div class="status" id="status">준비되면 시작 버튼을 눌러주세요.</div>
+  <button id="start">🎙️ 노래 시작</button>
+  <button class="secondary" id="stop" disabled>■ 노래 끝내기</button>
+ </section>
+ <section class="card">
+  <div class="row">
+   <div class="stat"><strong id="pitch">--</strong><span>음정 점수</span></div>
+   <div class="stat"><strong id="rhythm">--</strong><span>박자 점수</span></div>
+  </div>
+  <p class="note">현재 음정: <b id="note">--</b>　|　인식 상태: <b id="heard">대기 중</b></p>
+  <div class="score" id="total">--점</div>
+  <div style="text-align:center;color:var(--muted)">최종 점수</div>
+ </section>
+ <section class="card">
+  <b>게임 방법</b>
+  <p class="note">① 시작을 누르고 마이크 권한을 허용해요.<br>② 화면에 가사가 나오면 박자에 맞춰 불러요.<br>③ 끝나면 음정과 박자 점수를 확인해요.</p>
+  <p class="note">※ 이 버전은 작동 확인용 프로토타입이며, 내장된 연습곡 1곡으로 점수 기능을 시험합니다. 모든 한국 노래를 자동 제공하려면 합법적인 음원·가사 카탈로그 연동이 추가로 필요해요. 실제 반주 음원은 포함되어 있지 않습니다.</p>
+ </section>
+</main>
+<script>
+const song = [
+ {t:0,d:1,n:60,l:"반짝 반짝 작은 별"},
+ {t:1,d:1,n:60,l:"아름답게 비치네"},
+ {t:2,d:1,n:67,l:"동쪽 하늘에서도"},
+ {t:3,d:1,n:67,l:"서쪽 하늘에서도"},
+ {t:4,d:1,n:69,l:"반짝 반짝 작은 별"},
+ {t:5,d:2,n:67,l:"아름답게 비치네"}
+];
+const $=id=>document.getElementById(id);
+let ctx, analyser, stream, raf, startAt, running=false, samples=[], pitchHits=0, rhythmHits=0, judged=0;
+const midiName=m=>{const names=['도','도#','레','레#','미','파','파#','솔','솔#','라','라#','시'];return names[(m%12+12)%12]+(Math.floor(m/12)-1)};
+function autoCorrelate(buf,sr){
+ let rms=0;for(let i=0;i<buf.length;i++)rms+=buf[i]*buf[i];rms=Math.sqrt(rms/buf.length);if(rms<0.012)return -1;
+ let best=-1,bestCorr=0,correlations=new Array(buf.length).fill(0);
+ for(let lag=30;lag<Math.min(1000,buf.length/2);lag++){let c=0;for(let i=0;i<buf.length-lag;i++)c+=buf[i]*buf[i+lag];c/=buf.length-lag;correlations[lag]=c;if(c>bestCorr){bestCorr=c;best=lag;}}
+ return best>0?sr/best:-1;
+}
+function freqMidi(f){return Math.round(69+12*Math.log2(f/440))}
+function tick(){
+ if(!running)return;
+ const buf=new Float32Array(analyser.fftSize);analyser.getFloatTimeDomainData(buf);
+ const f=autoCorrelate(buf,ctx.sampleRate), now=(ctx.currentTime-startAt);
+ const midi=f>0?freqMidi(f):-1;
+ $('note').textContent=midi>=0?midiName(midi):'--';
+ $('heard').textContent=midi>=0?'소리 인식 중':'소리를 더 크게 내보세요';
+ const idx=Math.floor(now);
+ if(idx>=0&&idx<song.length){
+   const item=song[idx], phase=now-idx;
+   $('lyric').textContent=item.l;
+   $('lyric').classList.add('active');
+   $('bar').style.width=Math.min(100,now/song.length*100)+'%';
+   if(midi>=0 && phase<0.20 && !samples.some(x=>x.i===idx)){
+     const diff=Math.abs(midi-item.n);
+     samples.push({i:idx,p:Math.max(0,100-diff*18),r:Math.max(0,100-Math.abs(phase-0.08)*120)});
+   }
+ }else if(now>=song.length){finish();}
+ raf=requestAnimationFrame(tick);
+}
+async function begin(){
+ try{
+  stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  ctx=new (window.AudioContext||window.webkitAudioContext)();
+  const src=ctx.createMediaStreamSource(stream);analyser=ctx.createAnalyser();analyser.fftSize=4096;src.connect(analyser);
+  samples=[];running=true;startAt=ctx.currentTime+0.15;
+  $('start').disabled=true;$('stop').disabled=false;$('status').textContent='🎵 시작! 화면의 가사를 따라 불러보세요.';
+  $('lyric').textContent='준비…';$('pitch').textContent='측정 중';$('rhythm').textContent='측정 중';$('total').textContent='측정 중';
+  raf=requestAnimationFrame(tick);
+ }catch(e){$('status').textContent='마이크를 사용할 수 없어요. 브라우저 설정에서 마이크 권한을 허용해 주세요.';}
+}
+function finish(){
+ if(!running)return;running=false;cancelAnimationFrame(raf);
+ if(stream)stream.getTracks().forEach(t=>t.stop());
+ const p=samples.length?Math.round(samples.reduce((a,x)=>a+x.p,0)/samples.length):0;
+ const r=samples.length?Math.round(samples.reduce((a,x)=>a+x.r,0)/samples.length):0;
+ $('pitch').textContent=p+'점';$('rhythm').textContent=r+'점';$('total').textContent=Math.round((p+r)/2*10)+'점';
+ $('lyric').textContent='🎉 노래 끝! 수고했어요!';
+ $('status').textContent='음정과 박자를 분석했어요. 다시 도전해 보세요!';
+ $('bar').style.width='100%';$('start').disabled=false;$('stop').disabled=true;
+}
+$('start').addEventListener('click',begin);$('stop').addEventListener('click',finish);
+</script>
+</body></html>
